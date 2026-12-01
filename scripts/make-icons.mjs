@@ -8,8 +8,9 @@ const APP = path.join(ROOT, "src", "app");
 
 /**
  * 主屏图标源图：用户 2026-11-08 指定用这张初音头像（就是应用内头像用的同一张）。
- * 选的是「满版」方案 —— 照片铺满整个方形，圆角交给系统去裁（iOS/Android 都会自己裁）。
- * 不预先抠圆角：iOS 会再裁一次，预裁过会出现双重圆角。
+ * 原来选「满版」方案（照片铺满方形，圆角交给系统裁），是基于 iOS 的规则。
+ * 2026-12-01 实机反馈：小米（MIUI）把整张方图塞进它的圆角底板，贴边的头顶和左右手全被裁掉。
+ * 所以改成和 maskable 一致的思路：照片居中缩到 ~86%，四周垫深空底，谁来裁都不切人。
  */
 const PHOTO = path.join(ROOT, "public", "miku", "miku-avatar.jpg");
 
@@ -49,16 +50,22 @@ async function renderSvg(svg, size, file) {
 }
 
 /**
- * 照片图标：默认 cover + center。
- * 源图 1438×1422 接近正方形，居中裁只会切掉上下各 8px，人脸和比心手势都在安全区。
+ * 照片图标：内容居中缩到 inner（默认 86%），四周垫深空底。
+ * 不再满版铺贴边缘 —— 那样在 Android 的圆角/异形图标上会把头发和比心手势裁掉。
  */
-async function renderPhoto(size, file) {
-  await sharp(PHOTO)
-    .resize(size, size, { fit: "cover", position: "centre" })
-    .flatten({ background: NIGHT }) // 去掉可能的 alpha，苹果不接受透明底
+async function renderPhoto(size, file, inner = 0.86) {
+  const n = Math.round(size * inner);
+  const photo = await sharp(PHOTO)
+    .resize(n, n, { fit: "cover", position: "centre" })
+    .flatten({ background: NIGHT })
+    .png()
+    .toBuffer();
+
+  await sharp({ create: { width: size, height: size, channels: 3, background: NIGHT } })
+    .composite([{ input: photo, gravity: "center" }])
     .png({ compressionLevel: 9, effort: 10 })
     .toFile(file);
-  console.log(`  ✓ ${path.relative(ROOT, file)}  ${size}×${size}（照片）`);
+  console.log(`  ✓ ${path.relative(ROOT, file)}  ${size}×${size}（照片，留 ${Math.round(inner * 100)}% 安全区）`);
 }
 
 /**
@@ -83,12 +90,12 @@ async function renderMaskable(size, file) {
 async function main() {
   await mkdir(OUT, { recursive: true });
 
-  console.log("生成 PWA / 主屏图标（初音头像，满版）…");
+  console.log("生成 PWA / 主屏图标（初音头像，居中留安全区）…");
   await renderPhoto(192, path.join(OUT, "icon-192.png"));
   await renderPhoto(512, path.join(OUT, "icon-512.png"));
   // maskable：Android 会裁成圆形，内容安全区是中间直径 80% 的圆。
   await renderMaskable(512, path.join(OUT, "maskable-512.png"));
-  // iOS 加到主屏时就是抓这个文件，然后自己裁圆角
+  // iOS 加到主屏时就是抓这个文件，然后自己裁圆角；留白后四角被裁也不切人。
   await renderPhoto(180, path.join(OUT, "apple-touch-icon.png"));
 
   console.log("生成 favicon（矢量剪影，16px 下才认得出来）…");

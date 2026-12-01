@@ -12,7 +12,7 @@
 
 // v4：2026-11-08 主屏图标从矢量剪影换成初音头像，必须换版本号，
 // 否则老的 ik-static-v3 里缓存着旧图标，主屏和通知栏会一直显示剪影。
-const VERSION = "v4";
+const VERSION = "v5";
 const STATIC_CACHE = `ik-static-${VERSION}`;
 const OFFLINE_CACHE = `ik-offline-${VERSION}`;
 const PRECACHE = ["/offline", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
