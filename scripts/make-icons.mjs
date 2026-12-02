@@ -50,22 +50,28 @@ async function renderSvg(svg, size, file) {
 }
 
 /**
- * 照片图标：内容居中缩到 inner（默认 86%），四周垫深空底。
- * 不再满版铺贴边缘 —— 那样在 Android 的圆角/异形图标上会把头发和比心手势裁掉。
+ * 照片图标：默认满版铺满整个方形（inner = 1），不留任何底边。
+ * 2026-12-02 用户明确不要黑边、接受系统圆角裁掉一点边缘；
+ * inner < 1 时保留旧的安全区逻辑（目前只有 maskable 走 80%）。
+ * position 用 top：源图头顶贴近上边缘，cover 裁掉的那 16px 从底部扣，保住头发。
  */
-async function renderPhoto(size, file, inner = 0.86) {
-  const n = Math.round(size * inner);
+async function renderPhoto(size, file, inner = 1) {
+  const n = Math.max(1, Math.round(size * inner));
   const photo = await sharp(PHOTO)
-    .resize(n, n, { fit: "cover", position: "centre" })
+    .resize(n, n, { fit: "cover", position: "top" })
     .flatten({ background: NIGHT })
     .png()
     .toBuffer();
 
-  await sharp({ create: { width: size, height: size, channels: 3, background: NIGHT } })
-    .composite([{ input: photo, gravity: "center" }])
-    .png({ compressionLevel: 9, effort: 10 })
-    .toFile(file);
-  console.log(`  ✓ ${path.relative(ROOT, file)}  ${size}×${size}（照片，留 ${Math.round(inner * 100)}% 安全区）`);
+  if (n === size) {
+    await writeFile(file, photo); // 满版：直接写，零底边
+  } else {
+    await sharp({ create: { width: size, height: size, channels: 3, background: NIGHT } })
+      .composite([{ input: photo, gravity: "center" }])
+      .png({ compressionLevel: 9, effort: 10 })
+      .toFile(file);
+  }
+  console.log(`  ✓ ${path.relative(ROOT, file)}  ${size}×${size}（照片，${Math.round(inner * 100)}% 铺满）`);
 }
 
 /**
@@ -90,12 +96,12 @@ async function renderMaskable(size, file) {
 async function main() {
   await mkdir(OUT, { recursive: true });
 
-  console.log("生成 PWA / 主屏图标（初音头像，居中留安全区）…");
+  console.log("生成 PWA / 主屏图标（初音头像，满版）…");
   await renderPhoto(192, path.join(OUT, "icon-192.png"));
   await renderPhoto(512, path.join(OUT, "icon-512.png"));
-  // maskable：Android 会裁成圆形，内容安全区是中间直径 80% 的圆。
+  // maskable：Android 系统安装会裁成圆形，安全区是中间 80% 的圆，保留深底。
   await renderMaskable(512, path.join(OUT, "maskable-512.png"));
-  // iOS 加到主屏时就是抓这个文件，然后自己裁圆角；留白后四角被裁也不切人。
+  // iOS 加到主屏时抓这个文件、自己裁圆角；满版即可，四角裁掉的是照片边角。
   await renderPhoto(180, path.join(OUT, "apple-touch-icon.png"));
 
   console.log("生成 favicon（矢量剪影，16px 下才认得出来）…");
