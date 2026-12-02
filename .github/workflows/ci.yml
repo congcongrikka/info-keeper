@@ -25,7 +25,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          # 必须 >= 22.19：undici@8（src/lib/ai/provider.ts 依赖）的 engines 是
+          # node >=22.19.0，Node 20 下 next build 加载该模块会直接失败。
+          node-version: "24"
           cache: npm
 
       - name: Install dependencies
