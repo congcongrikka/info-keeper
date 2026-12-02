@@ -61,3 +61,6 @@ yarn-error.log*
 
 # 发布用的本地草稿
 /RELEASE_NOTES.local.md
+
+# 版权：初音图标由构建时生成（Vercel 走 ICON_IMAGE_B64），PNG 不进公开仓库
+/public/icons/*.png

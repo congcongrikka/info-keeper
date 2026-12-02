@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
 
@@ -7,10 +8,15 @@ const OUT = path.join(ROOT, "public", "icons");
 const APP = path.join(ROOT, "src", "app");
 
 /**
- * 主屏图标源图：用户 2026-11-08 指定用这张初音头像（就是应用内头像用的同一张）。
- * 原来选「满版」方案（照片铺满方形，圆角交给系统裁），是基于 iOS 的规则。
- * 2026-12-01 实机反馈：小米（MIUI）把整张方图塞进它的圆角底板，贴边的头顶和左右手全被裁掉。
- * 所以改成和 maskable 一致的思路：照片居中缩到 ~86%，四周垫深空底，谁来裁都不切人。
+ * 主屏图标源图（初音头像，2026-11-08 用户指定；2026-12-02 用户确认满版、不要黑边）。
+ *
+ * 版权约束（2026-12-02 用户强调）：这张插画**不能进公开仓库**。
+ * - 原图 public/miku/*.jpg 早已被 .gitignore 排除；
+ * - 生成出来的 PNG 图标同样含版权像素，所以 public/icons/*.png 也一律不进库，
+ *   改为**构建时生成**。来源优先级：
+ *   1) Vercel 构建：环境变量 ICON_IMAGE_B64（base64 或 data URL）；
+ *   2) 本地开发：public/miku/miku-avatar.jpg（存在时，repo 里没有，但开发机上有）；
+ *   3) 都没有（CI 等）：退回矢量 logo，保证构建永远不依赖版权素材。
  */
 const PHOTO = path.join(ROOT, "public", "miku", "miku-avatar.jpg");
 
@@ -19,7 +25,7 @@ const MIKU = "#39c5bb";
 const BLUE = "#60a5fa";
 
 /**
- * 矢量标记：只用来生成 favicon（浏览器标签页 16px）和 icons/mark.svg。
+ * 矢量标记：用来生成 favicon（浏览器标签页 16px）和 icons/mark.svg。
  * 16px 下照片会糊成一团灰，剪影反而认得出来，所以 favicon 保留矢量。
  */
 function mark({ scale = 1 } = {}) {
@@ -55,9 +61,9 @@ async function renderSvg(svg, size, file) {
  * inner < 1 时保留旧的安全区逻辑（目前只有 maskable 走 80%）。
  * position 用 top：源图头顶贴近上边缘，cover 裁掉的那 16px 从底部扣，保住头发。
  */
-async function renderPhoto(size, file, inner = 1) {
+async function renderPhoto(size, file, source, inner = 1) {
   const n = Math.max(1, Math.round(size * inner));
-  const photo = await sharp(PHOTO)
+  const photo = await sharp(source)
     .resize(n, n, { fit: "cover", position: "top" })
     .flatten({ background: NIGHT })
     .png()
@@ -78,9 +84,9 @@ async function renderPhoto(size, file, inner = 1) {
  * maskable 专用：Android 会把图标裁成圆形/水滴形，安全区只有中间直径约 80% 的圆。
  * 满版原图直接当 maskable 会被裁掉两侧手臂，所以缩到 80% 再垫一层深空底。
  */
-async function renderMaskable(size, file) {
+async function renderMaskable(size, file, source) {
   const inner = Math.round(size * 0.8);
-  const photo = await sharp(PHOTO)
+  const photo = await sharp(source)
     .resize(inner, inner, { fit: "cover", position: "centre" })
     .flatten({ background: NIGHT })
     .png()
@@ -93,19 +99,51 @@ async function renderMaskable(size, file) {
   console.log(`  ✓ ${path.relative(ROOT, file)}  ${size}×${size}（照片，缩到 80% 安全区）`);
 }
 
+/**
+ * 源图优先级：环境变量 → 本地素材 → null（矢量兜底）。
+ * 返回 Buffer（env）或路径字符串（本地文件）或 null。
+ */
+function loadSource() {
+  const b64 = (process.env.ICON_IMAGE_B64 || "").trim();
+  if (b64) {
+    const data = b64.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "");
+    const buf = Buffer.from(data, "base64");
+    if (buf.length > 0) {
+      console.log(`来源：环境变量 ICON_IMAGE_B64（${buf.length} 字节）`);
+      return buf;
+    }
+  }
+  if (existsSync(PHOTO)) {
+    console.log("来源：本地素材 public/miku/miku-avatar.jpg");
+    return PHOTO;
+  }
+  console.log("没有可用的初音素材（ICON_IMAGE_B64 / 本地文件都没有）→ 用矢量 logo 兜底");
+  return null;
+}
+
 async function main() {
   await mkdir(OUT, { recursive: true });
 
-  console.log("生成 PWA / 主屏图标（初音头像，满版）…");
-  await renderPhoto(192, path.join(OUT, "icon-192.png"));
-  await renderPhoto(512, path.join(OUT, "icon-512.png"));
-  // maskable：Android 系统安装会裁成圆形，安全区是中间 80% 的圆，保留深底。
-  await renderMaskable(512, path.join(OUT, "maskable-512.png"));
-  // iOS 加到主屏时抓这个文件、自己裁圆角；满版即可，四角裁掉的是照片边角。
-  await renderPhoto(180, path.join(OUT, "apple-touch-icon.png"));
+  const source = loadSource();
+
+  if (source) {
+    console.log("生成 PWA / 主屏图标（初音头像，满版）…");
+    await renderPhoto(192, path.join(OUT, "icon-192.png"), source);
+    await renderPhoto(512, path.join(OUT, "icon-512.png"), source);
+    // maskable：Android 系统安装会裁成圆形，安全区是中间 80% 的圆，保留深底。
+    await renderMaskable(512, path.join(OUT, "maskable-512.png"), source);
+    // iOS 加到主屏时抓这个文件、自己裁圆角；满版即可，四角裁掉的是照片边角。
+    await renderPhoto(180, path.join(OUT, "apple-touch-icon.png"), source);
+  } else {
+    console.log("生成 PWA / 主屏图标（矢量 logo 兜底，无版权素材）…");
+    await renderSvg(mark(), 192, path.join(OUT, "icon-192.png"));
+    await renderSvg(mark(), 512, path.join(OUT, "icon-512.png"));
+    await renderSvg(mark(), 512, path.join(OUT, "maskable-512.png"));
+    await renderSvg(mark(), 180, path.join(OUT, "apple-touch-icon.png"));
+  }
 
   console.log("生成 favicon（矢量剪影，16px 下才认得出来）…");
-  // App Router 会自动把 app/icon.png 当作 favicon
+  // App Router 会自动把 app/icon.png 当作 favicon（矢量，无版权问题）
   await renderSvg(mark(), 64, path.join(APP, "icon.png"));
 
   await writeFile(path.join(OUT, "mark.svg"), mark(), "utf8");
